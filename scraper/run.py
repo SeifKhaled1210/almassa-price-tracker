@@ -389,9 +389,10 @@ def load_dw(pages_per_cycle: int = 0) -> list[dict]:
         page_ = ctx.new_page()
         page_.route("**/*.{png,jpg,jpeg,webp,gif,svg,woff,woff2,mp4}", lambda route: route.abort())
         stop = False
-        while done < budget and not stop:
+        t_end = time.time() + 110          # never let this store hold up the 3-minute cycle
+        while done < budget and not stop and time.time() < t_end:
             for cat in DW_CATEGORIES:
-                if done >= budget:
+                if done >= budget or time.time() > t_end:
                     break
                 pg = int(store["next"].get(cat, 1))
                 done += 1
@@ -399,8 +400,8 @@ def load_dw(pages_per_cycle: int = 0) -> list[dict]:
                 try:
                     page_.goto(f"{DW_BASE}{cat}?page={pg}", wait_until="domcontentloaded", timeout=30000)
                     try:
-                        page_.wait_for_selector("#salla-product-schema-script, .s-product-card-entry", timeout=15000)
-                        page_.wait_for_timeout(800)
+                        page_.wait_for_selector("#salla-product-schema-script", state="attached", timeout=12000)
+                        page_.wait_for_timeout(500)
                     except Exception:
                         pass
                     items = [i for i in parse_salla(page_.content()) if i["price"]]
