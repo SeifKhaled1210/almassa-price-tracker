@@ -110,7 +110,7 @@ tr:hover td{background:#F8FAFF}
           <th data-k="price">سعر الماسة</th>
           <th data-k="almanea">المنيع</th>
           <th data-k="tamkeen">تمكين</th>
-          <th data-k="wde">عالم الأجهزة</th>
+          <th data-k="dw">عالم الأجهزة</th>
           <th data-k="gap">الفرق عن أرخص منافس</th>
           <th data-k="status">الحالة</th>
         </tr></thead>
@@ -130,14 +130,14 @@ tr:hover td{background:#F8FAFF}
   </div>
 
   <p class="note">
-    المصدر: منتجات الماسة من ملف المنتجات المنشور في almassamall.com، وأسعار المنافسين من مواقعهم الرسمية (تمكين: كامل الكتالوج، المنيع وعالم الأجهزة: البحث برقم الموديل).
+    المصدر: منتجات الماسة من ملف المنتجات المنشور في almassamall.com، وأسعار المنافسين من مواقعهم الرسمية (تمكين: كامل الكتالوج، المنيع وعالم الأجهزة devicesworld.sa: البحث بالباركود).
     المطابقة بالباركود (رقم الموديل) فقط؛ <span class="tag">تقريبي</span> = نفس الموديل مع اختلاف لاحقة بسيطة (لون أو إصدار).
     السعر الأخضر هو الأقل بين المتاجر. السعر الرمادي المشطوب هو السعر قبل الخصم. ▲▼ تغيّر السعر خلال آخر 24 ساعة.
     أسعار تمكين حسب مدينة جدة. الرابط في كل سعر يفتح صفحة المنتج في ذلك المتجر.
   </p>
 </main>
 <script>
-const STORES=[["almanea","المنيع"],["tamkeen","تمكين"],["wde","عالم الأجهزة"]];
+const STORES=[["almanea","المنيع"],["tamkeen","تمكين"],["dw","عالم الأجهزة"]];
 const ST={cheaper:"الماسة الأرخص",pricier:"منافس أرخص",equal:"نفس السعر",none:"لا يوجد مطابق"};
 const fmt=v=>v==null?"":Number(v).toLocaleString("en-US",{maximumFractionDigits:2});
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -180,7 +180,7 @@ function kpis(s){
     `<div class="kpi"><b style="font-size:16px">${STORES.map(([k,n])=>n+": "+fmt(m[k])).join("<br>")}</b><span>منتجات مطابقة لكل منافس</span></div>`;
   document.querySelectorAll(".kpi[data-f]").forEach(e=>e.onclick=()=>{$("st").value=e.dataset.f;page=1;apply()});
 }
-function val(p,k){if(k==="almanea"||k==="tamkeen"||k==="wde")return p.comp[k]?.price??null;
+function val(p,k){if(k==="almanea"||k==="tamkeen"||k==="dw")return p.comp[k]?.price??null;
   if(k==="status")return {cheaper:0,equal:1,pricier:2,none:3}[p.status];return p[k]}
 function apply(){
   const q=$("q").value.trim().toLowerCase(),c=$("cat").value,sb=$("sub").value,b=$("brand").value,st=$("st").value;
@@ -225,7 +225,7 @@ function cats(){
 function csv(){
   const head=["باركود","اسم المنتج","القسم","القسم الفرعي","الماركة","سعر الماسة","قبل الخصم","المنيع","تمكين","عالم الأجهزة","أرخص منافس","الفرق %","الحالة","رابط الماسة"];
   const lines=[head,...VIEW.map(p=>[p.sku,p.name,p.category,p.sub_category,p.brand,p.price,p.before,
-    p.comp.almanea?.price,p.comp.tamkeen?.price,p.comp.wde?.price,p.cheapest,p.gap,ST[p.status],p.url])]
+    p.comp.almanea?.price,p.comp.tamkeen?.price,p.comp.dw?.price,p.cheapest,p.gap,ST[p.status],p.url])]
     .map(r=>r.map(v=>{v=v??"";v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(","));
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿"+lines.join("\n")],{type:"text/csv;charset=utf-8"}));
   a.download="massa-prices-"+new Date().toISOString().slice(0,10)+".csv";a.click();
@@ -234,7 +234,7 @@ function csv(){
 ["sub","brand","st"].forEach(i=>$(i).onchange=()=>{page=1;apply()});
 $("cat").onchange=()=>{subs();page=1;apply()};
 $("csv").onclick=csv;
-document.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;sortDir=k===sortK?-sortDir:(["gap","price","almanea","tamkeen","wde"].includes(k)?-1:1);sortK=k;apply()});
+document.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;sortDir=k===sortK?-sortDir:(["gap","price","almanea","tamkeen","dw"].includes(k)?-1:1);sortK=k;apply()});
 document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("on",x===t));
   $("v-list").classList.toggle("hidden",t.dataset.v!=="list");$("v-cats").classList.toggle("hidden",t.dataset.v!=="cats")});
 </script>

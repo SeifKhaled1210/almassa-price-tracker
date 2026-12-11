@@ -39,4 +39,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
           python scraper/run.py --every 180 --minutes 340
-          --discover 40 --tamkeen-pages 20 --publish live
+          --discover 40 --discover-dw 30 --tamkeen-pages 20 --publish live

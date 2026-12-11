@@ -6,7 +6,7 @@ Al Massa Mall price tracker.
 2. Reads competitor prices:
      - Tamkeen      : full catalogue (paged API used by their website)
      - Al Manea     : search page per model number
-     - WDE Stores   : search page per model number
+     - Alam Al Ajhiza (devicesworld.sa): search page per model number
 3. Matches products by model number and writes docs/data/latest.json
    plus a daily price history (docs/data/history/YYYY-MM-DD.json).
 
@@ -49,13 +49,13 @@ HEADERS = {"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"}
 MASSA_FEED = "https://almassamall.com/Dashboard/backend/products_feed.php?format=lite"
 TAMKEEN_API = "https://partners.tamkeenstores.com.sa/api/frontend/get-search-page-data/Jeddah?page={page}"
 ALMANEA_SEARCH = "https://www.almanea.sa/search?q={q}"
-WDE_SEARCH = "https://wdestores.com/ar/search?q={q}"
+DW_SEARCH = "https://devicesworld.sa/search?q={q}"
 
 TAMKEEN_REFRESH_MIN = 60        # Tamkeen allows ~1 request/second, so its 138-page catalogue is re-read hourly
 UNMATCHED_RECHECK_DAYS = 7      # a model not found at a store is searched again after 7 days
-# Pace per store (seconds between requests, parallel requests). Tamkeen and WDE answer
+# Pace per store (seconds between requests, parallel requests). Tamkeen answers
 # "429 too many requests" above about one request a second, Al Manea is fine at ~3/s.
-PACE = {"massa": (0.5, 1), "almanea": (0.35, 4), "tamkeen": (1.0, 1), "wde": (1.6, 1)}
+PACE = {"massa": (0.5, 1), "almanea": (0.35, 4), "tamkeen": (1.0, 1), "dw": (1.1, 1)}
 
 OFFLINE = False
 CYCLE_START = time.time()
@@ -315,8 +315,8 @@ def parse_almanea(text: str) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------- WDE (Salla)
-def parse_wde(text: str) -> list[dict]:
+# ---------------------------------------------------------------- Alam Al Ajhiza (Salla store)
+def parse_salla(text: str) -> list[dict]:
     m = re.search(r'id="salla-product-schema-script"[^>]*>(.*?)</script>', text, re.S)
     if not m:
         return []
@@ -331,7 +331,7 @@ def parse_wde(text: str) -> list[dict]:
         cur = num(o.get("price"))
         before = num((o.get("priceSpecification") or {}).get("price"))
         out.append({
-            "model": "",
+            "model": str(it.get("sku") or ""),
             "name": htmllib.unescape(it.get("name", "")),
             "text": htmllib.unescape(it.get("name", "") + " " + it.get("description", "")),
             "price": cur,
@@ -349,13 +349,11 @@ def best_hit(sku: str, hits: list[dict], by_text: bool = False) -> dict | None:
     for h in hits:
         if not h.get("price"):
             continue
-        if by_text:
-            if target and target in norm(h.get("text", "")):
-                found.append(("exact", h))
-        else:
-            kind = model_match(sku, h.get("model", ""))
-            if kind:
-                found.append((kind, h))
+        kind = model_match(sku, h.get("model", ""))
+        if not kind and by_text and len(target) >= 6 and target in norm(h.get("text", "")):
+            kind = "exact"
+        if kind:
+            found.append((kind, h))
     if not found:
         return None
     found.sort(key=lambda x: (x[0] != "exact", x[1]["price"]))
@@ -369,7 +367,7 @@ def search_store(store: str, skus: list[str], cache: dict, budget: int) -> dict[
     (or unmatched and last checked over a week ago). budget < 0 = no limit."""
     url_t, parser, by_text = {
         "almanea": (ALMANEA_SEARCH, parse_almanea, False),
-        "wde": (WDE_SEARCH, parse_wde, True),
+        "dw": (DW_SEARCH, parse_salla, True),
     }[store]
     c = Client(store)
     sc = cache.setdefault(store, {})
@@ -391,7 +389,7 @@ def search_store(store: str, skus: list[str], cache: dict, budget: int) -> dict[
         if c.blocked:
             return
         if OFFLINE:
-            fx = {"almanea": "almanea_search.html", "wde": "wde_search.html"}[store]
+            fx = {"almanea": "almanea_search.html", "dw": "dw_search.html"}[store]
             text = (FIX / fx).read_text()
         else:
             r = c.get(url_t.format(q=requests.utils.quote(sku)))
@@ -430,8 +428,8 @@ def cycle(args) -> dict:
     with ThreadPoolExecutor(max_workers=3) as ex:
         f_t = ex.submit(load_tamkeen, args.tamkeen_pages)
         f_a = ex.submit(search_store, "almanea", models, cache, args.discover)
-        f_w = ex.submit(search_store, "wde", models, cache, args.discover // 3 if args.discover > 0 else args.discover)
-        tamkeen, almanea, wde = f_t.result(), f_a.result(), f_w.result()
+        f_w = ex.submit(search_store, "dw", models, cache, args.discover_dw)
+        tamkeen, almanea, dw = f_t.result(), f_a.result(), f_w.result()
 
     # Keep yesterday's competitor match when a store could not be reached today (marked stale)
     prev_rows = {r["sku"]: r for r in (prev_latest or {}).get("products", [])}
@@ -450,10 +448,10 @@ def cycle(args) -> dict:
                 comp["tamkeen"] = hit
             if p["sku"] in almanea:
                 comp["almanea"] = almanea[p["sku"]]
-            if p["sku"] in wde:
-                comp["wde"] = wde[p["sku"]]
+            if p["sku"] in dw:
+                comp["dw"] = dw[p["sku"]]
         prev = prev_rows.get(p["sku"], {})
-        for store in ("almanea", "wde"):
+        for store in ("almanea", "dw"):
             if store not in comp and store in prev.get("comp", {}):
                 ent = cache.get(store, {}).get(p["sku"], {})
                 if ent.get("found") and ent.get("checked") != TODAY.isoformat():
@@ -487,7 +485,7 @@ def cycle(args) -> dict:
         "products": len(rows),
         "with_price": sum(1 for r in rows if r["price"]),
         "matched": len(matched),
-        "matched_by_store": {s: sum(1 for r in rows if s in r["comp"]) for s in ("almanea", "tamkeen", "wde")},
+        "matched_by_store": {s: sum(1 for r in rows if s in r["comp"]) for s in ("almanea", "tamkeen", "dw")},
         "cheaper": sum(1 for r in rows if r["status"] == "cheaper"),
         "equal": sum(1 for r in rows if r["status"] == "equal"),
         "pricier": sum(1 for r in rows if r["status"] == "pricier"),
@@ -509,7 +507,7 @@ def cycle(args) -> dict:
 
     (DATA / "latest.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
     CACHE.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")))
-    hist = {r["sku"]: [r["price"]] + [r["comp"].get(s, {}).get("price") for s in ("almanea", "tamkeen", "wde")]
+    hist = {r["sku"]: [r["price"]] + [r["comp"].get(s, {}).get("price") for s in ("almanea", "tamkeen", "dw")]
             for r in rows}
     (HIST / f"{TODAY.isoformat()}.json").write_text(json.dumps(hist, separators=(",", ":")))
     idx = sorted(p.stem for p in HIST.glob("*.json"))
@@ -550,7 +548,8 @@ def main() -> None:
     ap.add_argument("--every", type=int, default=0, help="repeat every N seconds (0 = run once)")
     ap.add_argument("--minutes", type=float, default=345, help="with --every: keep running this many minutes")
     ap.add_argument("--discover", type=int, default=-1,
-                    help="new models to search per cycle at Al Manea (WDE gets a third). -1 = all")
+                    help="new models to search per cycle at Al Manea. -1 = all")
+    ap.add_argument("--discover-dw", type=int, default=-1, help="new models to search per cycle at devicesworld.sa")
     ap.add_argument("--tamkeen-pages", type=int, default=0, help="Tamkeen pages to refresh per cycle (0 = all)")
     ap.add_argument("--publish", default="", help="force-push results to this branch after each cycle")
     args = ap.parse_args()
