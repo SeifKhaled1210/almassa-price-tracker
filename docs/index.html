@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>متتبع أسعار الماسة مول مقابل المنافسين</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--blue:#1D4ED8;--navy:#1E3A8A;--ink:#0F172A;--mut:#64748B;--line:#E2E8F0;--bg:#F4F6FB;--yel:#FACC15;--grn:#15803D;--grnbg:#DCFCE7;--red:#B91C1C;--redbg:#FEE2E2;--gry:#F1F5F9}
+*{box-sizing:border-box}
+body{margin:0;font-family:Cairo,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+header{background:var(--navy);color:#fff;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:4px solid var(--yel)}
+header h1{margin:0;font-size:22px;font-weight:800}
+header .sub{opacity:.85;font-size:13px}
+.brand{font-weight:800;font-size:20px;color:var(--yel)}
+main{padding:20px 28px;max-width:1600px;margin:0 auto}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;cursor:pointer}
+.kpi:hover{border-color:var(--blue)}
+.kpi b{display:block;font-size:26px;font-weight:800;color:var(--navy);line-height:1.2}
+.kpi span{color:var(--mut);font-size:12.5px}
+.kpi.g b{color:var(--grn)} .kpi.r b{color:var(--red)}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tab{background:#fff;border:1px solid var(--line);padding:7px 16px;border-radius:999px;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:600;color:var(--ink)}
+.tab.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.bar input,.bar select{font-family:inherit;font-size:13.5px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#fff;color:var(--ink)}
+.bar input[type=search]{min-width:240px;flex:1}
+.btn{font-family:inherit;font-size:13.5px;font-weight:700;border:0;border-radius:8px;padding:8px 14px;background:var(--navy);color:#fff;cursor:pointer}
+.btn.y{background:var(--yel);color:var(--ink)}
+.count{color:var(--mut);font-size:13px;margin-inline-start:auto}
+.wrap{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:auto}
+table{border-collapse:collapse;width:100%;min-width:1250px}
+th{background:var(--navy);color:#fff;font-weight:700;font-size:13px;padding:10px 10px;text-align:right;position:sticky;top:0;cursor:pointer;white-space:nowrap;z-index:1}
+th.s::after{content:" ▾"} th.s.asc::after{content:" ▴"}
+td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle;text-align:right}
+tr:hover td{background:#F8FAFF}
+.sku{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;color:var(--navy);direction:ltr;unicode-bidi:plaintext}
+.nm a{color:var(--ink);text-decoration:none;font-weight:600}
+.nm a:hover{color:var(--blue)}
+.nm small{display:block;color:var(--mut);font-weight:400}
+.pr{white-space:nowrap;font-variant-numeric:tabular-nums}
+.pr a{color:inherit;text-decoration:none}
+.pr s{color:var(--mut);font-size:11.5px;display:block}
+.pr.low{background:var(--grnbg)}
+.pr .best{font-weight:800}
+.na{color:#CBD5E1}
+.st{font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.st.cheaper{background:var(--grnbg);color:var(--grn)} .st.pricier{background:var(--redbg);color:var(--red)} .st.equal{background:#FEF9C3;color:#854D0E} .st.none{background:var(--gry);color:var(--mut)}
+.gap.p{color:var(--red);font-weight:700} .gap.m{color:var(--grn);font-weight:700}
+.chg{font-size:11px;font-weight:700} .chg.up{color:var(--red)} .chg.dn{color:var(--grn)}
+.tag{font-size:10.5px;background:#FEF3C7;color:#92400E;border-radius:4px;padding:0 4px;margin-inline-start:4px}
+.oos{font-size:11px;color:var(--red)}
+.pager{display:flex;gap:6px;justify-content:center;padding:12px}
+.pager button{font-family:inherit;border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 11px;cursor:pointer}
+.pager button.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.note{color:var(--mut);font-size:12.5px;margin:12px 2px;line-height:1.9}
+.hidden{display:none}
+.catgrid td:first-child{font-weight:700}
+.meter{height:8px;background:var(--gry);border-radius:4px;overflow:hidden;display:flex;min-width:140px}
+.meter i{display:block;height:100%}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">الماسة مول</div>
+    <h1>متتبع الأسعار مقابل المنيع وتمكين وعالم الأجهزة</h1>
+    <div class="sub" id="upd">جاري التحميل…</div>
+  </div>
+  <div class="sub" style="text-align:left">يتحدث تلقائياً كل يوم<br>الأسعار شاملة الضريبة كما تظهر في كل موقع</div>
+</header>
+<main>
+  <section class="kpis" id="kpis"></section>
+  <div class="tabs">
+    <button class="tab on" data-v="list">كل المنتجات</button>
+    <button class="tab" data-v="cats">ملخص الأقسام</button>
+  </div>
+
+  <div id="v-list">
+    <div class="bar">
+      <input type="search" id="q" placeholder="ابحث بالاسم أو رقم الصنف أو الماركة…">
+      <select id="cat"><option value="">كل الأقسام</option></select>
+      <select id="sub"><option value="">كل الأقسام الفرعية</option></select>
+      <select id="brand"><option value="">كل الماركات</option></select>
+      <select id="st">
+        <option value="">كل الحالات</option>
+        <option value="matched">له مطابق عند المنافسين</option>
+        <option value="cheaper">الماسة الأرخص</option>
+        <option value="pricier">منافس أرخص</option>
+        <option value="equal">نفس السعر</option>
+        <option value="none">لا يوجد مطابق</option>
+        <option value="changed">تغيّر سعره منذ آخر تحديث</option>
+      </select>
+      <button class="btn y" id="csv">تنزيل Excel (CSV)</button>
+      <span class="count" id="count"></span>
+    </div>
+    <div class="wrap">
+      <table>
+        <thead><tr>
+          <th data-k="sku">رقم الصنف / الموديل</th>
+          <th data-k="name">اسم المنتج</th>
+          <th data-k="category">القسم</th>
+          <th data-k="sub_category">القسم الفرعي</th>
+          <th data-k="brand">الماركة</th>
+          <th data-k="price">سعر الماسة</th>
+          <th data-k="almanea">المنيع</th>
+          <th data-k="tamkeen">تمكين</th>
+          <th data-k="wde">عالم الأجهزة</th>
+          <th data-k="gap">الفرق عن أرخص منافس</th>
+          <th data-k="status">الحالة</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="pager" id="pager"></div>
+    </div>
+  </div>
+
+  <div id="v-cats" class="hidden">
+    <div class="wrap">
+      <table class="catgrid">
+        <thead><tr><th>القسم</th><th>عدد المنتجات</th><th>له مطابق</th><th>الماسة الأرخص</th><th>منافس أرخص</th><th>متوسط الفرق</th><th>التوزيع</th></tr></thead>
+        <tbody id="catrows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <p class="note">
+    المصدر: منتجات الماسة من ملف المنتجات المنشور في almassamall.com، وأسعار المنافسين من مواقعهم الرسمية (تمكين: كامل الكتالوج، المنيع وعالم الأجهزة: البحث برقم الموديل).
+    المطابقة برقم الموديل فقط؛ <span class="tag">تقريبي</span> = نفس الموديل مع اختلاف لاحقة بسيطة (لون أو إصدار).
+    السعر الأخضر هو الأقل بين المتاجر. السعر الرمادي المشطوب هو السعر قبل الخصم. ▲▼ تغيّر سعر الماسة منذ التحديث السابق.
+    أسعار تمكين حسب مدينة جدة. الرابط في كل سعر يفتح صفحة المنتج في ذلك المتجر.
+  </p>
+</main>
+<script>
+const STORES=[["almanea","المنيع"],["tamkeen","تمكين"],["wde","عالم الأجهزة"]];
+const ST={cheaper:"الماسة الأرخص",pricier:"منافس أرخص",equal:"نفس السعر",none:"لا يوجد مطابق"};
+const fmt=v=>v==null?"":Number(v).toLocaleString("en-US",{maximumFractionDigits:2});
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let ALL=[],VIEW=[],page=1,sortK="gap",sortDir=-1;const PER=50;
+const $=id=>document.getElementById(id);
+
+fetch("data/latest.json?"+Date.now()).then(r=>r.json()).then(d=>{
+  ALL=d.products;
+  const t=new Date(d.generated_at);
+  $("upd").textContent="آخر تحديث: "+t.toLocaleString("ar-SA-u-nu-latn",{dateStyle:"full",timeStyle:"short",timeZone:"Asia/Riyadh"});
+  kpis(d.summary);fillSelect("cat",uniq(ALL.map(p=>p.category)));fillSelect("brand",uniq(ALL.map(p=>p.brand).filter(Boolean)));
+  subs();apply();cats();
+}).catch(()=>{$("upd").textContent="تعذّر تحميل البيانات"});
+
+function uniq(a){return [...new Set(a)].filter(Boolean).sort((x,y)=>x.localeCompare(y,"ar"))}
+function fillSelect(id,vals){const s=$(id);const first=s.options[0].outerHTML;s.innerHTML=first+vals.map(v=>`<option>${esc(v)}</option>`).join("")}
+function subs(){const c=$("cat").value;fillSelect("sub",uniq(ALL.filter(p=>!c||p.category===c).map(p=>p.sub_category)))}
+function kpis(s){
+  const m=s.matched_by_store;
+  const k=[["",s.products,"منتج في موقع الماسة"],["matched",s.matched,"لها مطابق عند منافس"],
+    ["cheaper",s.cheaper,"الماسة الأرخص","g"],["pricier",s.pricier,"منافس أرخص","r"],["equal",s.equal,"نفس السعر"],
+    ["changed",s.massa_price_changes,"تغيّر سعرها منذ آخر تحديث"]];
+  $("kpis").innerHTML=k.map(([f,v,l,c])=>`<div class="kpi ${c||""}" data-f="${f}"><b>${fmt(v)}</b><span>${l}</span></div>`).join("")+
+    `<div class="kpi"><b style="font-size:16px">${STORES.map(([k,n])=>n+": "+fmt(m[k])).join("<br>")}</b><span>منتجات مطابقة لكل منافس</span></div>`;
+  document.querySelectorAll(".kpi[data-f]").forEach(e=>e.onclick=()=>{$("st").value=e.dataset.f;page=1;apply()});
+}
+function val(p,k){if(k==="almanea"||k==="tamkeen"||k==="wde")return p.comp[k]?.price??null;
+  if(k==="status")return {cheaper:0,equal:1,pricier:2,none:3}[p.status];return p[k]}
+function apply(){
+  const q=$("q").value.trim().toLowerCase(),c=$("cat").value,sb=$("sub").value,b=$("brand").value,st=$("st").value;
+  VIEW=ALL.filter(p=>(!c||p.category===c)&&(!sb||p.sub_category===sb)&&(!b||p.brand===b)&&
+    (!st||(st==="matched"?p.status!=="none":st==="changed"?!!p.change:p.status===st))&&
+    (!q||(p.sku+" "+p.name+" "+p.name_en+" "+p.brand).toLowerCase().includes(q)));
+  VIEW.sort((a,b)=>{let x=val(a,sortK),y=val(b,sortK);if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;
+    return (typeof x==="string"?x.localeCompare(y,"ar"):x-y)*sortDir});
+  document.querySelectorAll("th[data-k]").forEach(th=>{th.classList.toggle("s",th.dataset.k===sortK);th.classList.toggle("asc",th.dataset.k===sortK&&sortDir>0)});
+  $("count").textContent=fmt(VIEW.length)+" منتج";render();
+}
+function priceCell(e,isBest){if(!e||!e.price)return `<td class="pr na">—</td>`;
+  return `<td class="pr ${isBest?"low":""}"><a href="${esc(e.url)}" target="_blank" rel="noopener" title="${esc(e.name||"")}"><span class="${isBest?"best":""}">${fmt(e.price)}</span>${e.match==="near"?'<span class="tag">تقريبي</span>':""}${e.before?`<s>${fmt(e.before)}</s>`:""}</a></td>`}
+function render(){
+  const pages=Math.max(1,Math.ceil(VIEW.length/PER));page=Math.min(page,pages);
+  const rows=VIEW.slice((page-1)*PER,page*PER).map(p=>{
+    const prices=[p.price,...STORES.map(([k])=>p.comp[k]?.price)].filter(Boolean),low=Math.min(...prices);
+    const showLow=prices.length>1;
+    const chg=p.change?`<span class="chg ${p.change>0?"up":"dn"}">${p.change>0?"▲":"▼"} ${fmt(Math.abs(p.change))}</span>`:"";
+    return `<tr>
+      <td class="sku">${esc(p.sku)}</td>
+      <td class="nm"><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>${p.in_stock?"":'<span class="oos">غير متوفر</span>'}</td>
+      <td>${esc(p.category)}</td><td>${esc(p.sub_category)}</td><td>${esc(p.brand)}</td>
+      <td class="pr ${showLow&&p.price===low?"low":""}"><span class="${showLow&&p.price===low?"best":""}">${p.price?fmt(p.price):"—"}</span> ${chg}${p.before?`<s>${fmt(p.before)}</s>`:""}</td>
+      ${STORES.map(([k])=>priceCell(p.comp[k],showLow&&p.comp[k]?.price===low)).join("")}
+      <td class="gap ${p.gap>0?"p":p.gap<0?"m":""}">${p.gap==null?"":(p.gap>0?"+":"")+p.gap+"%"}</td>
+      <td><span class="st ${p.status}">${ST[p.status]}</span></td></tr>`}).join("");
+  $("rows").innerHTML=rows||`<tr><td colspan="11" style="text-align:center;padding:30px;color:var(--mut)">لا توجد نتائج</td></tr>`;
+  let h="";const win=[1,page-2,page-1,page,page+1,page+2,pages].filter((v,i,a)=>v>=1&&v<=pages&&a.indexOf(v)===i).sort((a,b)=>a-b);
+  win.forEach((v,i)=>{if(i&&v-win[i-1]>1)h+="<span>…</span>";h+=`<button class="${v===page?"on":""}" data-p="${v}">${v}</button>`});
+  $("pager").innerHTML=pages>1?h:"";$("pager").querySelectorAll("button").forEach(b=>b.onclick=()=>{page=+b.dataset.p;render();scrollTo(0,0)});
+}
+function cats(){
+  const g={};ALL.forEach(p=>{const c=g[p.category]??={n:0,m:0,ch:0,pr:0,eq:0,gaps:[]};c.n++;if(p.status!=="none"){c.m++;c.gaps.push(p.gap)}
+    if(p.status==="cheaper")c.ch++;if(p.status==="pricier")c.pr++;if(p.status==="equal")c.eq++});
+  $("catrows").innerHTML=Object.entries(g).sort((a,b)=>b[1].n-a[1].n).map(([k,c])=>{
+    const avg=c.gaps.length?(c.gaps.reduce((a,b)=>a+b,0)/c.gaps.length).toFixed(1):null,tot=c.m||1;
+    return `<tr><td>${esc(k)}</td><td>${c.n}</td><td>${c.m}</td><td style="color:var(--grn);font-weight:700">${c.ch}</td><td style="color:var(--red);font-weight:700">${c.pr}</td>
+    <td class="gap ${avg>0?"p":avg<0?"m":""}">${avg==null?"—":(avg>0?"+":"")+avg+"%"}</td>
+    <td><div class="meter"><i style="width:${c.ch/tot*100}%;background:var(--grn)"></i><i style="width:${c.eq/tot*100}%;background:var(--yel)"></i><i style="width:${c.pr/tot*100}%;background:var(--red)"></i></div></td></tr>`}).join("");
+}
+function csv(){
+  const head=["رقم الصنف","اسم المنتج","القسم","القسم الفرعي","الماركة","سعر الماسة","قبل الخصم","المنيع","تمكين","عالم الأجهزة","أرخص منافس","الفرق %","الحالة","رابط الماسة"];
+  const lines=[head,...VIEW.map(p=>[p.sku,p.name,p.category,p.sub_category,p.brand,p.price,p.before,
+    p.comp.almanea?.price,p.comp.tamkeen?.price,p.comp.wde?.price,p.cheapest,p.gap,ST[p.status],p.url])]
+    .map(r=>r.map(v=>{v=v??"";v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(","));
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿"+lines.join("\n")],{type:"text/csv;charset=utf-8"}));
+  a.download="massa-prices-"+new Date().toISOString().slice(0,10)+".csv";a.click();
+}
+["q"].forEach(i=>$(i).oninput=()=>{page=1;apply()});
+["sub","brand","st"].forEach(i=>$(i).onchange=()=>{page=1;apply()});
+$("cat").onchange=()=>{subs();page=1;apply()};
+$("csv").onclick=csv;
+document.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;sortDir=k===sortK?-sortDir:(["gap","price","almanea","tamkeen","wde"].includes(k)?-1:1);sortK=k;apply()});
+document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("on",x===t));
+  $("v-list").classList.toggle("hidden",t.dataset.v!=="list");$("v-cats").classList.toggle("hidden",t.dataset.v!=="cats")});
+</script>
+</body>
+</html>

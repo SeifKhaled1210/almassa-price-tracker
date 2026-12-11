@@ -1,0 +1,35 @@
+name: تحديث الأسعار
+
+on:
+  schedule:
+    - cron: "17 2 * * *"   # كل يوم 5:17 صباحاً بتوقيت السعودية
+  workflow_dispatch:       # زر "Run workflow" للتحديث اليدوي
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-prices
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Offline parser check
+        run: python scraper/run.py --offline
+      - name: Collect prices
+        run: python scraper/run.py
+      - name: Save results
+        run: |
+          git config user.name "price-bot"
+          git config user.email "price-bot@users.noreply.github.com"
+          git add docs/data
+          git commit -m "تحديث الأسعار $(TZ=Asia/Riyadh date +'%Y-%m-%d %H:%M')" || echo "No changes"
+          git push
