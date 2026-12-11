@@ -48,8 +48,9 @@ ALMANEA_SEARCH = "https://www.almanea.sa/search?q={q}"
 WDE_SEARCH = "https://wdestores.com/ar/search?q={q}"
 
 UNMATCHED_RECHECK_DAYS = 7      # a model not found at a store is searched again after 7 days
-DELAY = 0.35                    # minimum seconds between requests to the same store (all workers together)
-WORKERS = 4                     # parallel requests per store
+# Pace per store (seconds between requests, parallel requests). Tamkeen and WDE answer
+# "429 too many requests" above about one request a second, Al Manea is fine at ~3/s.
+PACE = {"massa": (0.5, 1), "almanea": (0.35, 4), "tamkeen": (1.0, 1), "wde": (1.6, 1)}
 
 OFFLINE = False
 LOG: list[str] = []
@@ -105,6 +106,7 @@ def parse_date(s: str | None) -> dt.date | None:
 class Client:
     def __init__(self, name: str):
         self.name = name
+        self.delay, self.workers = PACE.get(name, (1.0, 1))
         self.s = requests.Session()
         self.s.headers.update(HEADERS)
         self.next_at = 0.0
@@ -123,7 +125,7 @@ class Client:
             with self.lock:
                 now = time.time()
                 slot = max(now, self.next_at)
-                self.next_at = slot + DELAY
+                self.next_at = slot + self.delay
             if slot > now:
                 time.sleep(slot - now)
             self.requests += 1
@@ -134,7 +136,12 @@ class Client:
                     self.consecutive_fail = 0
                     return r
                 if r.status_code in (403, 429, 503):
-                    time.sleep(4 * (attempt + 1))
+                    try:
+                        pause = min(float(r.headers.get("Retry-After", "")), 30)
+                    except ValueError:
+                        pause = 8 * (attempt + 1)
+                    with self.lock:                      # slow every worker down, not just this one
+                        self.next_at = max(self.next_at, time.time() + pause)
                     continue
                 break
             except requests.RequestException:
@@ -142,9 +149,9 @@ class Client:
                 time.sleep(3)
         self.errors += 1
         self.consecutive_fail += 1
-        if self.consecutive_fail >= 12:
+        if self.consecutive_fail >= 15:
             self.blocked = True
-            log(f"{self.name}: 12 failed requests in a row (status counts {self.statuses}) - skipping this store for today")
+            log(f"{self.name}: 15 failed requests in a row (status counts {self.statuses}) - skipping this store for today")
         return None
 
 
@@ -232,8 +239,19 @@ def load_tamkeen() -> list[dict]:
 
         first, last = page_items(1)
         items += first
-        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
-            for got, _ in ex.map(page_items, range(2, last + 1)):
+        failed = []
+        for page in range(2, last + 1):
+            got, _ = page_items(page)
+            if got:
+                items += got
+            else:
+                failed.append(page)
+            if c.blocked:
+                break
+        if failed and not c.blocked:                      # one more slow pass for pages that failed
+            time.sleep(10)
+            for page in failed:
+                got, _ = page_items(page)
                 items += got
         log(f"Tamkeen: {len(items)} products from {last} pages ({c.errors} errors, http {c.statuses})")
     return [i for i in items if i["price"]]
@@ -358,7 +376,7 @@ def search_store(store: str, skus: list[str], cache: dict, mode: str) -> dict[st
                 log(f"  {store}: {done[0]}/{len(todo)} checked, {len(results)} matched")
 
     t0 = time.time()
-    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+    with ThreadPoolExecutor(max_workers=c.workers) as ex:
         list(ex.map(one, todo))
     log(f"{store} ({mode}): searched {done[0]} of {len(todo)} in {time.time() - t0:.0f}s, matched {len(results)}, "
         f"errors {c.errors}, http {c.statuses}")
