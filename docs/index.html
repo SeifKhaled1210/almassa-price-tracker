@@ -72,7 +72,7 @@ tr:hover td{background:#F8FAFF}
     <h1>متتبع الأسعار مقابل المنيع وتمكين وعالم الأجهزة</h1>
     <div class="sub" id="upd">جاري التحميل…</div>
   </div></div></div>
-  <div class="sub" style="text-align:left">الأسعار تتحدث تلقائياً كل 5 دقائق تقريباً<br>الأسعار شاملة الضريبة كما تظهر في كل موقع</div>
+  <div class="sub" style="text-align:left">المتتبع يعمل باستمرار ويحدّث الأسعار كل 3 دقائق<br>الأسعار شاملة الضريبة كما تظهر في كل موقع</div>
 </header>
 <main>
   <section class="kpis" id="kpis"></section>
@@ -94,7 +94,7 @@ tr:hover td{background:#F8FAFF}
         <option value="pricier">منافس أرخص</option>
         <option value="equal">نفس السعر</option>
         <option value="none">لا يوجد مطابق</option>
-        <option value="changed">تغيّر سعره منذ آخر تحديث</option>
+        <option value="changed">تغيّر سعره خلال 24 ساعة</option>
       </select>
       <button class="btn y" id="csv">تنزيل Excel (CSV)</button>
       <span class="count" id="count"></span>
@@ -132,7 +132,7 @@ tr:hover td{background:#F8FAFF}
   <p class="note">
     المصدر: منتجات الماسة من ملف المنتجات المنشور في almassamall.com، وأسعار المنافسين من مواقعهم الرسمية (تمكين: كامل الكتالوج، المنيع وعالم الأجهزة: البحث برقم الموديل).
     المطابقة بالباركود (رقم الموديل) فقط؛ <span class="tag">تقريبي</span> = نفس الموديل مع اختلاف لاحقة بسيطة (لون أو إصدار).
-    السعر الأخضر هو الأقل بين المتاجر. السعر الرمادي المشطوب هو السعر قبل الخصم. ▲▼ تغيّر سعر الماسة منذ التحديث السابق.
+    السعر الأخضر هو الأقل بين المتاجر. السعر الرمادي المشطوب هو السعر قبل الخصم. ▲▼ تغيّر السعر خلال آخر 24 ساعة.
     أسعار تمكين حسب مدينة جدة. الرابط في كل سعر يفتح صفحة المنتج في ذلك المتجر.
   </p>
 </main>
@@ -148,8 +148,16 @@ let GEN=null,firstLoad=true;
 function ago(){if(!GEN)return;const m=Math.round((Date.now()-GEN)/60000);
   $("upd").textContent="آخر تحديث: "+new Date(GEN).toLocaleString("ar-SA-u-nu-latn",{dateStyle:"full",timeStyle:"short",timeZone:"Asia/Riyadh"})+
   " · "+(m<1?"الآن":m===1?"قبل دقيقة":m===2?"قبل دقيقتين":m<=10?"قبل "+m+" دقائق":"قبل "+m+" دقيقة")}
+// Live data comes from the one-commit "live" branch that the tracker overwrites every cycle.
+const OWNER=location.hostname.endsWith("github.io")?location.hostname.split(".")[0]:"seifkhaled1210";
+const REPO=location.hostname.endsWith("github.io")?(location.pathname.split("/")[1]||"almassa-price-tracker"):"almassa-price-tracker";
+const SOURCES=[
+  ()=>fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/latest.json?ref=live&t=${Date.now()}`,{headers:{Accept:"application/vnd.github.raw"},cache:"no-store"}),
+  ()=>fetch(`https://raw.githubusercontent.com/${OWNER}/${REPO}/live/latest.json?t=${Date.now()}`,{cache:"no-store"}),
+  ()=>fetch(`data/latest.json?t=${Date.now()}`,{cache:"no-store"})];
+async function getData(){for(const f of SOURCES){try{const r=await f();if(r.ok)return await r.json()}catch(e){}}throw new Error("no data")}
 function load(){
-  fetch("data/latest.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.json()).then(d=>{
+  getData().then(d=>{
     const g=new Date(d.generated_at).getTime();
     if(g===GEN)return;GEN=g;ALL=d.products;kpis(d.summary);
     const keep={cat:$("cat").value,brand:$("brand").value,sub:$("sub").value};
@@ -158,7 +166,7 @@ function load(){
     apply();cats();ago();firstLoad=false;
   }).catch(()=>{if(firstLoad)$("upd").textContent="تعذّر تحميل البيانات"});
 }
-load();setInterval(load,60000);setInterval(ago,30000);
+load();setInterval(load,90000);setInterval(ago,30000);
 
 function uniq(a){return [...new Set(a)].filter(Boolean).sort((x,y)=>x.localeCompare(y,"ar"))}
 function fillSelect(id,vals){const s=$(id);const first=s.options[0].outerHTML;s.innerHTML=first+vals.map(v=>`<option>${esc(v)}</option>`).join("")}
@@ -167,7 +175,7 @@ function kpis(s){
   const m=s.matched_by_store;
   const k=[["",s.products,"منتج في موقع الماسة"],["matched",s.matched,"لها مطابق عند منافس"],
     ["cheaper",s.cheaper,"الماسة الأرخص","g"],["pricier",s.pricier,"منافس أرخص","r"],["equal",s.equal,"نفس السعر"],
-    ["changed",s.massa_price_changes,"تغيّر سعرها منذ آخر تحديث"]];
+    ["changed",s.massa_price_changes+(s.competitor_price_changes||0),"تغيّر سعرها خلال 24 ساعة"]];
   $("kpis").innerHTML=k.map(([f,v,l,c])=>`<div class="kpi ${c||""}" data-f="${f}"><b>${fmt(v)}</b><span>${l}</span></div>`).join("")+
     `<div class="kpi"><b style="font-size:16px">${STORES.map(([k,n])=>n+": "+fmt(m[k])).join("<br>")}</b><span>منتجات مطابقة لكل منافس</span></div>`;
   document.querySelectorAll(".kpi[data-f]").forEach(e=>e.onclick=()=>{$("st").value=e.dataset.f;page=1;apply()});
@@ -177,7 +185,7 @@ function val(p,k){if(k==="almanea"||k==="tamkeen"||k==="wde")return p.comp[k]?.p
 function apply(){
   const q=$("q").value.trim().toLowerCase(),c=$("cat").value,sb=$("sub").value,b=$("brand").value,st=$("st").value;
   VIEW=ALL.filter(p=>(!c||p.category===c)&&(!sb||p.sub_category===sb)&&(!b||p.brand===b)&&
-    (!st||(st==="matched"?p.status!=="none":st==="changed"?!!p.change:p.status===st))&&
+    (!st||(st==="matched"?p.status!=="none":st==="changed"?(!!p.change||Object.values(p.comp).some(v=>v.change)):p.status===st))&&
     (!q||(p.sku+" "+p.name+" "+p.name_en+" "+p.brand).toLowerCase().includes(q)));
   VIEW.sort((a,b)=>{let x=val(a,sortK),y=val(b,sortK);if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;
     return (typeof x==="string"?x.localeCompare(y,"ar"):x-y)*sortDir});
@@ -185,7 +193,7 @@ function apply(){
   $("count").textContent=fmt(VIEW.length)+" منتج";render();
 }
 function priceCell(e,isBest){if(!e||!e.price)return `<td class="pr na">—</td>`;
-  return `<td class="pr ${isBest?"low":""}"><a href="${esc(e.url)}" target="_blank" rel="noopener" title="${esc(e.name||"")}"><span class="${isBest?"best":""}">${fmt(e.price)}</span>${e.match==="near"?'<span class="tag">تقريبي</span>':""}${e.before?`<s>${fmt(e.before)}</s>`:""}</a></td>`}
+  return `<td class="pr ${isBest?"low":""}"><a href="${esc(e.url)}" target="_blank" rel="noopener" title="${esc(e.name||"")}"><span class="${isBest?"best":""}">${fmt(e.price)}</span>${e.match==="near"?'<span class="tag">تقريبي</span>':""}${e.change?`<span class="chg ${e.change>0?"up":"dn"}"> ${e.change>0?"▲":"▼"}${fmt(Math.abs(e.change))}</span>`:""}${e.before?`<s>${fmt(e.before)}</s>`:""}</a></td>`}
 function render(){
   const pages=Math.max(1,Math.ceil(VIEW.length/PER));page=Math.min(page,pages);
   const rows=VIEW.slice((page-1)*PER,page*PER).map(p=>{

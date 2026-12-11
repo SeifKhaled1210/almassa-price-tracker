@@ -1,0 +1,42 @@
+name: المتتبع الحي
+
+# يعمل بدون توقف: دورة كل 3 دقائق داخل تشغيل واحد مدته حوالي 5 ساعات ونصف (حد GitHub للتشغيل الواحد 6 ساعات).
+# الجدولة كل 20 دقيقة تُبقي تشغيلاً واحداً في الانتظار، فيبدأ فوراً عند انتهاء التشغيل الحالي.
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-tracker
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Restore the latest data from the live branch
+        run: |
+          if git fetch -q --depth 1 origin live 2>/dev/null; then
+            git archive FETCH_HEAD | tar -x -C docs/data && echo "restored from live branch"
+          else
+            echo "no live branch yet - starting from the repository copy"
+          fi
+
+      - name: Track prices every 3 minutes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          python scraper/run.py --every 180 --minutes 340
+          --discover 40 --tamkeen-pages 20 --publish live

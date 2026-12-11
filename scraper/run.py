@@ -16,6 +16,10 @@ Run:  python scraper/run.py            (live)
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
+import subprocess
+import traceback
 import datetime as dt
 import html as htmllib
 import json
@@ -54,6 +58,7 @@ UNMATCHED_RECHECK_DAYS = 7      # a model not found at a store is searched again
 PACE = {"massa": (0.5, 1), "almanea": (0.35, 4), "tamkeen": (1.0, 1), "wde": (1.6, 1)}
 
 OFFLINE = False
+CYCLE_START = time.time()
 LOG: list[str] = []
 
 
@@ -236,54 +241,54 @@ def tamkeen_item(q: dict) -> dict:
     }
 
 
-def load_tamkeen(mode: str = "full") -> list[dict]:
-    """Tamkeen's whole catalogue. Re-read at most hourly; between reads the saved copy is used."""
+def load_tamkeen(pages_per_cycle: int = 0) -> list[dict]:
+    """Tamkeen's whole catalogue (138 pages, ~1 request/second allowed).
+
+    pages_per_cycle = 0 reads every page. Otherwise only the N pages read longest ago are
+    refreshed this cycle and the rest come from the saved copy, so the whole catalogue is
+    renewed every few cycles without making any single cycle slow.
+    """
     saved = DATA / "tamkeen.json"
-    if not OFFLINE and mode == "quick" and saved.exists():
+    store = {"pages": {}, "last_page": 0}
+    if saved.exists() and not OFFLINE:
         try:
-            old = json.loads(saved.read_text())
-            age = (NOW - dt.datetime.fromisoformat(old["read_at"])).total_seconds() / 60
-            if age < TAMKEEN_REFRESH_MIN and len(old["items"]) > 1000:
-                log(f"Tamkeen: using catalogue read {age:.0f} min ago ({len(old['items'])} products)")
-                return old["items"]
-        except (KeyError, ValueError, json.JSONDecodeError):
+            store = json.loads(saved.read_text())
+            store.setdefault("pages", {})
+        except (ValueError, json.JSONDecodeError):
             pass
-    items: list[dict] = []
     if OFFLINE:
         j = json.loads((FIX / "tamkeen_p1.json").read_text())
-        items = [tamkeen_item(q) for q in j["productData"]["products"]["data"]]
-    else:
-        c = Client("tamkeen")
+        return [i for i in (tamkeen_item(q) for q in j["productData"]["products"]["data"]) if i["price"]]
 
-        def page_items(page: int) -> tuple[list[dict], int]:
-            r = c.get(TAMKEEN_API.format(page=page), headers={"Accept": "application/json"})
-            if r is None:
-                log(f"Tamkeen: page {page} failed")
-                return [], 0
+    c = Client("tamkeen")
+
+    def read(page: int) -> bool:
+        r = c.get(TAMKEEN_API.format(page=page), headers={"Accept": "application/json"})
+        if r is None:
+            return False
+        try:
             prod = r.json()["productData"]["products"]
-            return [tamkeen_item(q) for q in prod["data"]], int(prod.get("last_page") or 0)
+        except (ValueError, KeyError, TypeError):
+            return False
+        store["last_page"] = int(prod.get("last_page") or store.get("last_page") or 0)
+        store["pages"][str(page)] = {"read_at": NOW.isoformat(timespec="seconds"),
+                                     "items": [i for i in (tamkeen_item(q) for q in prod["data"]) if i["price"]]}
+        return True
 
-        first, last = page_items(1)
-        items += first
-        failed = []
-        for page in range(2, last + 1):
-            got, _ = page_items(page)
-            if got:
-                items += got
-            else:
-                failed.append(page)
-            if c.blocked:
-                break
-        if failed and not c.blocked:                      # one more slow pass for pages that failed
-            time.sleep(10)
-            for page in failed:
-                got, _ = page_items(page)
-                items += got
-        log(f"Tamkeen: {len(items)} products from {last} pages ({c.errors} errors, http {c.statuses})")
-        if len(items) > 1000:
-            saved.write_text(json.dumps({"read_at": NOW.isoformat(timespec="seconds"),
-                                         "items": [i for i in items if i["price"]]}, ensure_ascii=False, separators=(",", ":")))
-    return [i for i in items if i["price"]]
+    if not store.get("last_page"):
+        read(1)
+    last = store.get("last_page") or 0
+    for k in [k for k in store["pages"] if int(k) > last]:
+        del store["pages"][k]
+    order = sorted(range(1, last + 1), key=lambda pg: store["pages"].get(str(pg), {}).get("read_at", ""))
+    todo = order if not pages_per_cycle else order[:pages_per_cycle]
+    ok = sum(read(pg) for pg in todo if not c.blocked)
+    items = [i for pg in store["pages"].values() for i in pg["items"]]
+    oldest = min((pg["read_at"] for pg in store["pages"].values()), default="")
+    log(f"Tamkeen: refreshed {ok}/{len(todo)} pages, catalogue {len(items)} products from "
+        f"{len(store['pages'])}/{last} pages, oldest page read {oldest[11:16]} (http {c.statuses})")
+    saved.write_text(json.dumps(store, ensure_ascii=False, separators=(",", ":")))
+    return items
 
 
 # ---------------------------------------------------------------- Al Manea
@@ -359,27 +364,25 @@ def best_hit(sku: str, hits: list[dict], by_text: bool = False) -> dict | None:
             "name": h.get("name"), "match": kind}
 
 
-def search_store(store: str, skus: list[str], cache: dict, mode: str) -> dict[str, dict]:
-    """Search one store for each model number.
-
-    quick: only models already matched at this store (fast, every few minutes).
-    full : also models never searched, and unmatched models not checked for 7 days (daily).
-    """
+def search_store(store: str, skus: list[str], cache: dict, budget: int) -> dict[str, dict]:
+    """Price models already matched at this store, plus up to `budget` models never searched
+    (or unmatched and last checked over a week ago). budget < 0 = no limit."""
     url_t, parser, by_text = {
         "almanea": (ALMANEA_SEARCH, parse_almanea, False),
         "wde": (WDE_SEARCH, parse_wde, True),
     }[store]
     c = Client(store)
     sc = cache.setdefault(store, {})
-    todo = []
+    matched, discover = [], []
     for sku in skus:
         prev = sc.get(sku)
         if prev and prev.get("found"):
-            todo.append(sku)
-        elif mode == "full":
+            matched.append(sku)
+        else:
             last = parse_date((prev or {}).get("checked"))
             if not last or (TODAY - last).days >= UNMATCHED_RECHECK_DAYS:
-                todo.append(sku)
+                discover.append(sku)
+    todo = matched + (discover if budget < 0 else discover[:budget])
     results: dict[str, dict] = {}
     lock = threading.Lock()
     done = [0]
@@ -401,28 +404,19 @@ def search_store(store: str, skus: list[str], cache: dict, mode: str) -> dict[st
             if hit:
                 results[sku] = hit
             done[0] += 1
-            if done[0] % 200 == 0:
-                log(f"  {store}: {done[0]}/{len(todo)} checked, {len(results)} matched")
 
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=c.workers) as ex:
         list(ex.map(one, todo))
-    log(f"{store} ({mode}): searched {done[0]} of {len(todo)} in {time.time() - t0:.0f}s, matched {len(results)}, "
-        f"errors {c.errors}, http {c.statuses}")
+    left = max(0, len(discover) - (len(discover) if budget < 0 else budget))
+    log(f"{store}: priced {len(matched)} matched + searched {len(todo) - len(matched)} new in {time.time() - t0:.0f}s "
+        f"-> {len(results)} matched, {left} still to search, http {c.statuses}")
     return results
 
 
 # ---------------------------------------------------------------- main
-def main() -> None:
-    global OFFLINE
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--offline", action="store_true")
-    ap.add_argument("--limit", type=int, default=0, help="only search the first N models (testing)")
-    ap.add_argument("--mode", choices=["quick", "full"], default="full",
-                    help="quick = Al Massa + Tamkeen + re-check matched models; full = also search for new matches")
-    args = ap.parse_args()
-    OFFLINE = args.offline
-
+def cycle(args) -> dict:
+    """One full update: read Al Massa, competitors, match, write docs/data/*.json."""
     DATA.mkdir(parents=True, exist_ok=True)
     HIST.mkdir(parents=True, exist_ok=True)
     cache = json.loads(CACHE.read_text()) if CACHE.exists() and not OFFLINE else {}
@@ -434,10 +428,9 @@ def main() -> None:
         models = models[: args.limit]
 
     with ThreadPoolExecutor(max_workers=3) as ex:
-        f_t = ex.submit(load_tamkeen, args.mode)
-        mode = "full" if not cache else args.mode
-        f_a = ex.submit(search_store, "almanea", models, cache, mode)
-        f_w = ex.submit(search_store, "wde", models, cache, mode)
+        f_t = ex.submit(load_tamkeen, args.tamkeen_pages)
+        f_a = ex.submit(search_store, "almanea", models, cache, args.discover)
+        f_w = ex.submit(search_store, "wde", models, cache, args.discover // 3 if args.discover > 0 else args.discover)
         tamkeen, almanea, wde = f_t.result(), f_a.result(), f_w.result()
 
     # Keep yesterday's competitor match when a store could not be reached today (marked stale)
@@ -472,10 +465,22 @@ def main() -> None:
         if cheapest and p["price"]:
             gap = round((p["price"] - cheapest) / cheapest * 100, 1)
             status = "cheaper" if p["price"] < cheapest - 0.5 else ("equal" if abs(p["price"] - cheapest) <= 0.5 else "pricier")
-        change = None
+        # Al Massa price change: kept on the row for 24 hours after it happens
+        change, changed_at = prev.get("change"), prev.get("changed_at")
         if prev.get("price") and p["price"] and abs(prev["price"] - p["price"]) > 0.5:
-            change = round(p["price"] - prev["price"], 2)
-        rows.append({**p, "comp": comp, "cheapest": cheapest, "gap": gap, "status": status, "change": change})
+            change, changed_at = round(p["price"] - prev["price"], 2), NOW.isoformat(timespec="seconds")
+        if changed_at and (NOW - dt.datetime.fromisoformat(changed_at)).total_seconds() > 86400:
+            change, changed_at = None, None
+        # competitor price changes, same rule
+        for store, v in comp.items():
+            pv = prev.get("comp", {}).get(store, {})
+            v["change"], v["changed_at"] = pv.get("change"), pv.get("changed_at")
+            if pv.get("price") and v.get("price") and abs(pv["price"] - v["price"]) > 0.5:
+                v["change"], v["changed_at"] = round(v["price"] - pv["price"], 2), NOW.isoformat(timespec="seconds")
+            if v.get("changed_at") and (NOW - dt.datetime.fromisoformat(v["changed_at"])).total_seconds() > 86400:
+                v["change"], v["changed_at"] = None, None
+        rows.append({**p, "comp": comp, "cheapest": cheapest, "gap": gap, "status": status,
+                     "change": change, "changed_at": changed_at})
 
     matched = [r for r in rows if r["comp"]]
     summary = {
@@ -487,11 +492,12 @@ def main() -> None:
         "equal": sum(1 for r in rows if r["status"] == "equal"),
         "pricier": sum(1 for r in rows if r["status"] == "pricier"),
         "massa_price_changes": sum(1 for r in rows if r["change"]),
+        "competitor_price_changes": sum(1 for r in rows for v in r["comp"].values() if v.get("change")),
         "competitor_catalogue": {"tamkeen": len(tamkeen)},
     }
     out = {
         "generated_at": NOW.isoformat(timespec="seconds"),
-        "mode": mode,
+        "cycle_seconds": round(time.time() - CYCLE_START),
         "summary": summary,
         "products": rows,
         "log": LOG,
@@ -499,7 +505,7 @@ def main() -> None:
     if OFFLINE:
         (ROOT / "tests" / "offline_output.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
         log(json.dumps(summary, ensure_ascii=False))
-        return
+        return out
 
     (DATA / "latest.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
     CACHE.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")))
@@ -509,6 +515,72 @@ def main() -> None:
     idx = sorted(p.stem for p in HIST.glob("*.json"))
     (DATA / "history_index.json").write_text(json.dumps(idx))
     log(json.dumps(summary, ensure_ascii=False))
+    return out
+
+
+def publish(branch: str) -> None:
+    """Force-push docs/data to a one-commit branch that the page reads. One commit only,
+    so updating every few minutes never makes the repository grow."""
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    token = os.environ.get("GITHUB_TOKEN")
+    if not (repo and token):
+        log("publish skipped (no GITHUB_REPOSITORY / GITHUB_TOKEN)")
+        return
+    work = Path("/tmp/live-publish")
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(DATA, work)
+    url = f"https://x-access-token:{token}@github.com/{repo}.git"
+    cmds = [["git", "init", "-q", "-b", branch], ["git", "add", "-A"],
+            ["git", "-c", "user.name=price-bot", "-c", "user.email=price-bot@users.noreply.github.com",
+             "commit", "-q", "-m", f"live {NOW.isoformat(timespec='seconds')}"],
+            ["git", "push", "-q", "--force", url, f"{branch}:{branch}"]]
+    for cmd in cmds:
+        r = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
+        if r.returncode:
+            log(f"publish failed at {cmd[1]}: {r.stderr.strip().replace(token, '***')[:300]}")
+            return
+    log(f"published to branch {branch}")
+
+
+def main() -> None:
+    global OFFLINE, NOW, TODAY, CYCLE_START
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--limit", type=int, default=0, help="only use the first N models (testing)")
+    ap.add_argument("--every", type=int, default=0, help="repeat every N seconds (0 = run once)")
+    ap.add_argument("--minutes", type=float, default=345, help="with --every: keep running this many minutes")
+    ap.add_argument("--discover", type=int, default=-1,
+                    help="new models to search per cycle at Al Manea (WDE gets a third). -1 = all")
+    ap.add_argument("--tamkeen-pages", type=int, default=0, help="Tamkeen pages to refresh per cycle (0 = all)")
+    ap.add_argument("--publish", default="", help="force-push results to this branch after each cycle")
+    args = ap.parse_args()
+    OFFLINE = args.offline
+
+    end = time.time() + args.minutes * 60
+    n = 0
+    while True:
+        CYCLE_START = time.time()
+        NOW = dt.datetime.now(KSA)
+        TODAY = NOW.date()
+        LOG.clear()
+        n += 1
+        log(f"=== cycle {n} at {NOW:%Y-%m-%d %H:%M:%S} (Riyadh)")
+        try:
+            cycle(args)
+            if args.publish and not OFFLINE:
+                publish(args.publish)
+        except SystemExit as e:
+            log(f"cycle failed: {e}")
+            if not args.every:
+                raise
+        except Exception:  # keep the tracker running whatever one cycle hits
+            log("cycle failed:\n" + traceback.format_exc())
+            if not args.every:
+                raise
+        log(f"cycle {n} took {time.time() - CYCLE_START:.0f}s")
+        if not args.every or time.time() + args.every > end:
+            break
+        time.sleep(max(5, args.every - (time.time() - CYCLE_START)))
 
 
 if __name__ == "__main__":
