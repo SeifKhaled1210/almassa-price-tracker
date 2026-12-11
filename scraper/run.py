@@ -47,6 +47,7 @@ TAMKEEN_API = "https://partners.tamkeenstores.com.sa/api/frontend/get-search-pag
 ALMANEA_SEARCH = "https://www.almanea.sa/search?q={q}"
 WDE_SEARCH = "https://wdestores.com/ar/search?q={q}"
 
+TAMKEEN_REFRESH_MIN = 60        # Tamkeen allows ~1 request/second, so its 138-page catalogue is re-read hourly
 UNMATCHED_RECHECK_DAYS = 7      # a model not found at a store is searched again after 7 days
 # Pace per store (seconds between requests, parallel requests). Tamkeen and WDE answer
 # "429 too many requests" above about one request a second, Al Manea is fine at ~3/s.
@@ -221,7 +222,18 @@ def tamkeen_item(q: dict) -> dict:
     }
 
 
-def load_tamkeen() -> list[dict]:
+def load_tamkeen(mode: str = "full") -> list[dict]:
+    """Tamkeen's whole catalogue. Re-read at most hourly; between reads the saved copy is used."""
+    saved = DATA / "tamkeen.json"
+    if not OFFLINE and mode == "quick" and saved.exists():
+        try:
+            old = json.loads(saved.read_text())
+            age = (NOW - dt.datetime.fromisoformat(old["read_at"])).total_seconds() / 60
+            if age < TAMKEEN_REFRESH_MIN and len(old["items"]) > 1000:
+                log(f"Tamkeen: using catalogue read {age:.0f} min ago ({len(old['items'])} products)")
+                return old["items"]
+        except (KeyError, ValueError, json.JSONDecodeError):
+            pass
     items: list[dict] = []
     if OFFLINE:
         j = json.loads((FIX / "tamkeen_p1.json").read_text())
@@ -254,6 +266,9 @@ def load_tamkeen() -> list[dict]:
                 got, _ = page_items(page)
                 items += got
         log(f"Tamkeen: {len(items)} products from {last} pages ({c.errors} errors, http {c.statuses})")
+        if len(items) > 1000:
+            saved.write_text(json.dumps({"read_at": NOW.isoformat(timespec="seconds"),
+                                         "items": [i for i in items if i["price"]]}, ensure_ascii=False, separators=(",", ":")))
     return [i for i in items if i["price"]]
 
 
@@ -405,7 +420,7 @@ def main() -> None:
         models = models[: args.limit]
 
     with ThreadPoolExecutor(max_workers=3) as ex:
-        f_t = ex.submit(load_tamkeen)
+        f_t = ex.submit(load_tamkeen, args.mode)
         mode = "full" if not cache else args.mode
         f_a = ex.submit(search_store, "almanea", models, cache, mode)
         f_w = ex.submit(search_store, "wde", models, cache, mode)

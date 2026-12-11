@@ -48,7 +48,7 @@ jobs:
       - name: Load the latest results from the live page
         run: |
           base="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/data"
-          for f in latest.json match_cache.json; do
+          for f in latest.json match_cache.json tamkeen.json; do
             if curl -fsSL "$base/$f?t=$(date +%s)" -o "/tmp/$f" && python -c "import json,sys; json.load(open('/tmp/$f'))"; then
               cp "/tmp/$f" "docs/data/$f"; echo "loaded $f from live page"
             else
