@@ -21,6 +21,7 @@ import html as htmllib
 import json
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -47,7 +48,8 @@ ALMANEA_SEARCH = "https://www.almanea.sa/search?q={q}"
 WDE_SEARCH = "https://wdestores.com/ar/search?q={q}"
 
 UNMATCHED_RECHECK_DAYS = 7      # a model not found at a store is searched again after 7 days
-DELAY = 1.2                     # seconds between requests to the same store
+DELAY = 0.35                    # minimum seconds between requests to the same store (all workers together)
+WORKERS = 4                     # parallel requests per store
 
 OFFLINE = False
 LOG: list[str] = []
@@ -105,28 +107,44 @@ class Client:
         self.name = name
         self.s = requests.Session()
         self.s.headers.update(HEADERS)
-        self.last = 0.0
+        self.next_at = 0.0
+        self.lock = threading.Lock()
+        self.s.mount("https://", requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=8))
         self.errors = 0
         self.requests = 0
+        self.consecutive_fail = 0
+        self.blocked = False
+        self.statuses: dict[int, int] = {}
 
     def get(self, url: str, **kw) -> requests.Response | None:
-        wait = DELAY - (time.time() - self.last)
-        if wait > 0:
-            time.sleep(wait)
-        for attempt in range(3):
-            self.last = time.time()
+        if self.blocked:
+            return None
+        for attempt in range(2):
+            with self.lock:
+                now = time.time()
+                slot = max(now, self.next_at)
+                self.next_at = slot + DELAY
+            if slot > now:
+                time.sleep(slot - now)
             self.requests += 1
             try:
-                r = self.s.get(url, timeout=40, **kw)
+                r = self.s.get(url, timeout=30, **kw)
+                self.statuses[r.status_code] = self.statuses.get(r.status_code, 0) + 1
                 if r.status_code == 200:
+                    self.consecutive_fail = 0
                     return r
                 if r.status_code in (403, 429, 503):
-                    time.sleep(5 * (attempt + 1))
+                    time.sleep(4 * (attempt + 1))
                     continue
-                return None
+                break
             except requests.RequestException:
-                time.sleep(3 * (attempt + 1))
+                self.statuses[-1] = self.statuses.get(-1, 0) + 1
+                time.sleep(3)
         self.errors += 1
+        self.consecutive_fail += 1
+        if self.consecutive_fail >= 12:
+            self.blocked = True
+            log(f"{self.name}: 12 failed requests in a row (status counts {self.statuses}) - skipping this store for today")
         return None
 
 
@@ -203,18 +221,21 @@ def load_tamkeen() -> list[dict]:
         items = [tamkeen_item(q) for q in j["productData"]["products"]["data"]]
     else:
         c = Client("tamkeen")
-        page, last = 1, 1
-        while page <= last:
+
+        def page_items(page: int) -> tuple[list[dict], int]:
             r = c.get(TAMKEEN_API.format(page=page), headers={"Accept": "application/json"})
             if r is None:
                 log(f"Tamkeen: page {page} failed")
-                page += 1
-                continue
+                return [], 0
             prod = r.json()["productData"]["products"]
-            last = prod.get("last_page") or last
-            items += [tamkeen_item(q) for q in prod["data"]]
-            page += 1
-        log(f"Tamkeen: {len(items)} products from {last} pages ({c.errors} errors)")
+            return [tamkeen_item(q) for q in prod["data"]], int(prod.get("last_page") or 0)
+
+        first, last = page_items(1)
+        items += first
+        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            for got, _ in ex.map(page_items, range(2, last + 1)):
+                items += got
+        log(f"Tamkeen: {len(items)} products from {last} pages ({c.errors} errors, http {c.statuses})")
     return [i for i in items if i["price"]]
 
 
@@ -291,40 +312,56 @@ def best_hit(sku: str, hits: list[dict], by_text: bool = False) -> dict | None:
             "name": h.get("name"), "match": kind}
 
 
-def search_store(store: str, skus: list[str], cache: dict) -> dict[str, dict]:
-    """Search one store for each model. Uses a cache so unmatched models are re-checked weekly, not daily."""
+def search_store(store: str, skus: list[str], cache: dict, mode: str) -> dict[str, dict]:
+    """Search one store for each model number.
+
+    quick: only models already matched at this store (fast, every few minutes).
+    full : also models never searched, and unmatched models not checked for 7 days (daily).
+    """
     url_t, parser, by_text = {
         "almanea": (ALMANEA_SEARCH, parse_almanea, False),
         "wde": (WDE_SEARCH, parse_wde, True),
     }[store]
     c = Client(store)
     sc = cache.setdefault(store, {})
-    results: dict[str, dict] = {}
-    searched = skipped = 0
-    for i, sku in enumerate(skus):
+    todo = []
+    for sku in skus:
         prev = sc.get(sku)
-        if prev and not prev.get("found"):
-            last = parse_date(prev.get("checked"))
-            if last and (TODAY - last).days < UNMATCHED_RECHECK_DAYS:
-                skipped += 1
-                continue
+        if prev and prev.get("found"):
+            todo.append(sku)
+        elif mode == "full":
+            last = parse_date((prev or {}).get("checked"))
+            if not last or (TODAY - last).days >= UNMATCHED_RECHECK_DAYS:
+                todo.append(sku)
+    results: dict[str, dict] = {}
+    lock = threading.Lock()
+    done = [0]
+
+    def one(sku: str) -> None:
+        if c.blocked:
+            return
         if OFFLINE:
             fx = {"almanea": "almanea_search.html", "wde": "wde_search.html"}[store]
             text = (FIX / fx).read_text()
         else:
             r = c.get(url_t.format(q=requests.utils.quote(sku)))
             if r is None:
-                continue
+                return
             text = r.text
-        searched += 1
         hit = best_hit(sku, parser(text), by_text)
-        sc[sku] = {"found": bool(hit), "checked": TODAY.isoformat()}
-        if hit:
-            results[sku] = hit
-        if (i + 1) % 100 == 0:
-            log(f"  {store}: {i + 1}/{len(skus)} checked, {len(results)} matched")
-    log(f"{store}: searched {searched}, skipped {skipped} (not found within {UNMATCHED_RECHECK_DAYS} days), "
-        f"matched {len(results)}, errors {c.errors}")
+        with lock:
+            sc[sku] = {"found": bool(hit), "checked": TODAY.isoformat()}
+            if hit:
+                results[sku] = hit
+            done[0] += 1
+            if done[0] % 200 == 0:
+                log(f"  {store}: {done[0]}/{len(todo)} checked, {len(results)} matched")
+
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        list(ex.map(one, todo))
+    log(f"{store} ({mode}): searched {done[0]} of {len(todo)} in {time.time() - t0:.0f}s, matched {len(results)}, "
+        f"errors {c.errors}, http {c.statuses}")
     return results
 
 
@@ -334,6 +371,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="only search the first N models (testing)")
+    ap.add_argument("--mode", choices=["quick", "full"], default="full",
+                    help="quick = Al Massa + Tamkeen + re-check matched models; full = also search for new matches")
     args = ap.parse_args()
     OFFLINE = args.offline
 
@@ -349,8 +388,9 @@ def main() -> None:
 
     with ThreadPoolExecutor(max_workers=3) as ex:
         f_t = ex.submit(load_tamkeen)
-        f_a = ex.submit(search_store, "almanea", models, cache)
-        f_w = ex.submit(search_store, "wde", models, cache)
+        mode = "full" if not cache else args.mode
+        f_a = ex.submit(search_store, "almanea", models, cache, mode)
+        f_w = ex.submit(search_store, "wde", models, cache, mode)
         tamkeen, almanea, wde = f_t.result(), f_a.result(), f_w.result()
 
     # Keep yesterday's competitor match when a store could not be reached today (marked stale)
@@ -403,7 +443,8 @@ def main() -> None:
         "competitor_catalogue": {"tamkeen": len(tamkeen)},
     }
     out = {
-        "generated_at": NOW.isoformat(timespec="minutes"),
+        "generated_at": NOW.isoformat(timespec="seconds"),
+        "mode": mode,
         "summary": summary,
         "products": rows,
         "log": LOG,
