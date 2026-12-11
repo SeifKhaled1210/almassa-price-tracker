@@ -49,13 +49,30 @@ HEADERS = {"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"}
 MASSA_FEED = "https://almassamall.com/Dashboard/backend/products_feed.php?format=lite"
 TAMKEEN_API = "https://partners.tamkeenstores.com.sa/api/frontend/get-search-page-data/Jeddah?page={page}"
 ALMANEA_SEARCH = "https://www.almanea.sa/search?q={q}"
-DW_SEARCH = "https://devicesworld.sa/search?q={q}"
+DW_BASE = "https://devicesworld.sa"
+DW_CATEGORIES = [  # top-level categories of devicesworld.sa ("عرض الكل" links)
+    "/%D8%A7%D8%AC%D9%87%D8%B2%D8%A9-%D8%A7%D9%84%D8%AA%D9%83%D9%8A%D9%8A%D9%81/c888038146",
+    "/%D8%A7%D9%84%D8%A7%D9%81%D8%B1%D8%A7%D9%86/c78853137",
+    "/%D8%A7%D9%84%D8%AB%D9%84%D8%A7%D8%AC%D8%A7%D8%AA/c860781083",
+    "/%D8%A7%D9%84%D9%81%D8%B1%D9%8A%D8%B2%D8%B1%D8%A7%D8%AA/c1108828771",
+    "/%D8%BA%D8%B3%D8%A7%D9%84%D8%A7%D8%AA-%D8%A7%D9%84%D9%85%D9%84%D8%A7%D8%A8%D8%B3/c1000853358",
+    "/%D8%BA%D8%B3%D8%A7%D9%84%D8%A7%D8%AA-%D8%A7%D9%84%D8%B5%D8%AD%D9%88%D9%86/c1559784043",
+    "/%D9%85%D8%A8%D8%B1%D8%AF%D8%A7%D8%AA-%D8%A7%D9%84%D9%85%D9%8A%D8%A7%D8%A9/c1250473846",
+    "/%D9%85%D9%8A%D9%83%D8%B1%D9%88%D9%88%D9%8A%D9%81/c501494642",
+    "/%D8%A7%D9%84%D9%85%D9%83%D8%A7%D9%86%D8%B3/c192188541",
+    "/%D9%85%D9%83%D9%88%D8%A7%D8%A9/c1390419065",
+    "/%D8%A7%D9%84%D8%AF%D9%81%D8%A7%D9%8A%D8%A7%D8%AA/c442341445",
+    "/%D8%A7%D9%84%D8%AA%D9%84%D9%81%D8%B2%D9%8A%D9%88%D9%86%D8%A7%D8%AA/c334292288",
+    "/%D8%A3%D8%AC%D9%87%D8%B2%D8%A9-%D8%AA%D8%AD%D8%B6%D9%8A%D8%B1-%D8%A7%D9%84%D8%B7%D8%B9%D8%A7%D9%85/c158548547",
+    "/%D9%85%D9%86%D9%82%D9%8A%D8%A7%D8%AA-%D8%A7%D9%84%D9%87%D9%88%D8%A7%D8%A1/c84562268",
+    "/%D8%A7%D9%84%D9%85%D8%AC%D9%81%D9%81%D8%A7%D8%AA/c1204325882",
+]
 
 TAMKEEN_REFRESH_MIN = 60        # Tamkeen allows ~1 request/second, so its 138-page catalogue is re-read hourly
 UNMATCHED_RECHECK_DAYS = 7      # a model not found at a store is searched again after 7 days
 # Pace per store (seconds between requests, parallel requests). Tamkeen answers
 # "429 too many requests" above about one request a second, Al Manea is fine at ~3/s.
-PACE = {"massa": (0.5, 1), "almanea": (0.35, 4), "tamkeen": (1.0, 1), "dw": (1.1, 1)}
+PACE = {"massa": (0.5, 1), "almanea": (0.35, 4), "tamkeen": (1.0, 1), "dw": (1.2, 1)}
 
 OFFLINE = False
 CYCLE_START = time.time()
@@ -342,6 +359,56 @@ def parse_salla(text: str) -> list[dict]:
     return out
 
 
+def load_dw(pages_per_cycle: int = 0) -> list[dict]:
+    """Alam Al Ajhiza (devicesworld.sa): read its category pages, 15 products a page.
+    Their search box only looks at product names, so the catalogue is read instead and matched
+    by the model number in each product's data or description. Refreshed a few pages per cycle."""
+    saved = DATA / "dw.json"
+    store = {"pages": {}, "next": {}}
+    if saved.exists() and not OFFLINE:
+        try:
+            store = json.loads(saved.read_text())
+        except (ValueError, json.JSONDecodeError):
+            pass
+    store.setdefault("pages", {})
+    store.setdefault("next", {})
+    if OFFLINE:
+        return [i for i in parse_salla((FIX / "dw_search.html").read_text()) if i["price"]]
+    c = Client("dw")
+    budget = pages_per_cycle or 10 ** 6
+    done = 0
+    # round-robin over categories so every category keeps moving
+    while done < budget and not c.blocked:
+        progressed = False
+        for cat in DW_CATEGORIES:
+            if done >= budget or c.blocked:
+                break
+            page = int(store["next"].get(cat, 1))
+            r = c.get(f"{DW_BASE}{cat}?page={page}")
+            done += 1
+            progressed = True
+            if r is None:
+                continue
+            items = [i for i in parse_salla(r.text) if i["price"]]
+            key = f"{cat}:{page}"
+            if items:
+                store["pages"][key] = {"read_at": NOW.isoformat(timespec="seconds"), "items": items}
+                store["next"][cat] = page + 1
+            else:                                   # past the last page: drop stale later pages, start again
+                for k in [k for k in store["pages"] if k.startswith(cat + ":") and int(k.split(":")[1]) >= page]:
+                    del store["pages"][k]
+                store["next"][cat] = 1
+        if not progressed or not pages_per_cycle:
+            break
+    items = {}
+    for pg in store["pages"].values():
+        for i in pg["items"]:
+            items[i["url"]] = i
+    log(f"dw: read {done} pages, catalogue {len(items)} products from {len(store['pages'])} pages (http {c.statuses})")
+    saved.write_text(json.dumps(store, ensure_ascii=False, separators=(",", ":")))
+    return list(items.values())
+
+
 # ---------------------------------------------------------------- matching
 def best_hit(sku: str, hits: list[dict], by_text: bool = False) -> dict | None:
     target = norm(sku)
@@ -367,7 +434,6 @@ def search_store(store: str, skus: list[str], cache: dict, budget: int) -> dict[
     (or unmatched and last checked over a week ago). budget < 0 = no limit."""
     url_t, parser, by_text = {
         "almanea": (ALMANEA_SEARCH, parse_almanea, False),
-        "dw": (DW_SEARCH, parse_salla, True),
     }[store]
     c = Client(store)
     sc = cache.setdefault(store, {})
@@ -389,7 +455,7 @@ def search_store(store: str, skus: list[str], cache: dict, budget: int) -> dict[
         if c.blocked:
             return
         if OFFLINE:
-            fx = {"almanea": "almanea_search.html", "dw": "dw_search.html"}[store]
+            fx = {"almanea": "almanea_search.html"}[store]
             text = (FIX / fx).read_text()
         else:
             r = c.get(url_t.format(q=requests.utils.quote(sku)))
@@ -428,11 +494,27 @@ def cycle(args) -> dict:
     with ThreadPoolExecutor(max_workers=3) as ex:
         f_t = ex.submit(load_tamkeen, args.tamkeen_pages)
         f_a = ex.submit(search_store, "almanea", models, cache, args.discover)
-        f_w = ex.submit(search_store, "dw", models, cache, args.discover_dw)
-        tamkeen, almanea, dw = f_t.result(), f_a.result(), f_w.result()
+        f_w = ex.submit(load_dw, args.dw_pages)
+        tamkeen, almanea, dw_items = f_t.result(), f_a.result(), f_w.result()
 
     # Keep yesterday's competitor match when a store could not be reached today (marked stale)
     prev_rows = {r["sku"]: r for r in (prev_latest or {}).get("products", [])}
+
+    dw_model_index: dict[str, list[dict]] = {}
+    for i in dw_items:
+        if i.get("model"):
+            dw_model_index.setdefault(norm(i["model"])[:7], []).append(i)
+    dw_texts = [(norm(i.get("text", "")), i) for i in dw_items]
+
+    def dw_hit(sku: str) -> dict | None:
+        hit = best_hit(sku, dw_model_index.get(norm(sku)[:7], []))
+        if hit:
+            return hit
+        target = norm(sku)
+        if len(target) < 6:
+            return None
+        cands = [i for t, i in dw_texts if target in t]
+        return best_hit(sku, [dict(i, model="") for i in cands], by_text=True)
 
     tk_index: dict[str, list[dict]] = {}
     for t in tamkeen:
@@ -448,10 +530,11 @@ def cycle(args) -> dict:
                 comp["tamkeen"] = hit
             if p["sku"] in almanea:
                 comp["almanea"] = almanea[p["sku"]]
-            if p["sku"] in dw:
-                comp["dw"] = dw[p["sku"]]
+            hit = dw_hit(p["sku"])
+            if hit:
+                comp["dw"] = hit
         prev = prev_rows.get(p["sku"], {})
-        for store in ("almanea", "dw"):
+        for store in ("almanea",):
             if store not in comp and store in prev.get("comp", {}):
                 ent = cache.get(store, {}).get(p["sku"], {})
                 if ent.get("found") and ent.get("checked") != TODAY.isoformat():
@@ -491,7 +574,7 @@ def cycle(args) -> dict:
         "pricier": sum(1 for r in rows if r["status"] == "pricier"),
         "massa_price_changes": sum(1 for r in rows if r["change"]),
         "competitor_price_changes": sum(1 for r in rows for v in r["comp"].values() if v.get("change")),
-        "competitor_catalogue": {"tamkeen": len(tamkeen)},
+        "competitor_catalogue": {"tamkeen": len(tamkeen), "dw": len(dw_items)},
     }
     out = {
         "generated_at": NOW.isoformat(timespec="seconds"),
@@ -549,7 +632,7 @@ def main() -> None:
     ap.add_argument("--minutes", type=float, default=345, help="with --every: keep running this many minutes")
     ap.add_argument("--discover", type=int, default=-1,
                     help="new models to search per cycle at Al Manea. -1 = all")
-    ap.add_argument("--discover-dw", type=int, default=-1, help="new models to search per cycle at devicesworld.sa")
+    ap.add_argument("--dw-pages", type=int, default=0, help="devicesworld.sa category pages to read per cycle (0 = all)")
     ap.add_argument("--tamkeen-pages", type=int, default=0, help="Tamkeen pages to refresh per cycle (0 = all)")
     ap.add_argument("--publish", default="", help="force-push results to this branch after each cycle")
     args = ap.parse_args()
