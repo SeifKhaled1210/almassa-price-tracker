@@ -153,7 +153,7 @@ class Client:
                 time.sleep(slot - now)
             self.requests += 1
             try:
-                r = self.s.get(url, timeout=30, **kw)
+                r = self.s.get(url, timeout=(10, 25), **kw)
                 self.statuses[r.status_code] = self.statuses.get(r.status_code, 0) + 1
                 if r.status_code == 200:
                     self.consecutive_fail = 0
@@ -200,7 +200,7 @@ def load_massa(prev_latest: dict | None = None) -> list[dict] | None:
     else:
         c = Client("massa")
         feed = None
-        for attempt in range(5):
+        for attempt in range(3):
             r = c.get(f"{MASSA_FEED}&_v={int(time.time())}", headers={"Accept": "application/json,*/*",
                                                                      "Referer": "https://almassamall.com/"})
             if r is not None:
@@ -209,7 +209,7 @@ def load_massa(prev_latest: dict | None = None) -> list[dict] | None:
                     break
                 except ValueError:
                     pass
-            time.sleep(10 * (attempt + 1))
+            time.sleep(5 * (attempt + 1))
         if feed is None:
             log(f"Al Massa feed could not be read (http {c.statuses}) - keeping the last good Al Massa prices")
             if prev_latest and prev_latest.get("products"):
