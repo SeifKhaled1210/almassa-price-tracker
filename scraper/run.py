@@ -359,72 +359,98 @@ def parse_salla(text: str) -> list[dict]:
     return out
 
 
+def dw_item(d: dict) -> dict:
+    """One product as devicesworld.sa's own page loads it (Salla storefront data)."""
+    cur = num(d.get("price")) or num(d.get("sale_price"))
+    before = num(d.get("regular_price"))
+    desc = re.sub(r"<[^>]+>", " ", htmllib.unescape(str(d.get("description") or "")))
+    return {
+        "model": str(d.get("sku") or d.get("mpn") or d.get("gtin") or ""),
+        "name": d.get("name") or "",
+        "text": f"{d.get('name') or ''} {d.get('subtitle') or ''} {desc}",
+        "price": cur,
+        "before": before if before and cur and before > cur + 0.5 else None,
+        "url": d.get("url") or "",
+        "available": not d.get("is_out_of_stock"),
+    }
+
+
 def load_dw(pages_per_cycle: int = 0) -> list[dict]:
-    """Alam Al Ajhiza (devicesworld.sa). Its category pages load their products with JavaScript and
-    its search box only looks at names, so each category page is opened in a headless browser, like a
-    visitor would, and products are matched by the model number in their data or description.
-    A few pages are refreshed per cycle so the whole catalogue renews without slowing any cycle."""
+    """Alam Al Ajhiza (devicesworld.sa). Its category pages load products with JavaScript as the
+    visitor scrolls, and its search box only looks at names. So each category is opened in a
+    headless browser and scrolled to the end, like a visitor, and the products the page loads are
+    kept. Categories are refreshed oldest-first within a time budget, so no cycle is held up."""
     saved = DATA / "dw.json"
-    store = {"pages": {}, "next": {}}
+    store: dict = {"cats": {}}
     if saved.exists() and not OFFLINE:
         try:
             store = json.loads(saved.read_text())
         except (ValueError, json.JSONDecodeError):
             pass
-    store.setdefault("pages", {})
-    store.setdefault("next", {})
+    if "cats" not in store:
+        store = {"cats": {}}
     if OFFLINE:
         return [i for i in parse_salla((FIX / "dw_search.html").read_text()) if i["price"]]
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         log("dw: playwright not installed - skipping devicesworld.sa")
-        return [i for pg in store["pages"].values() for i in pg["items"]]
+        return [i for c in store["cats"].values() for i in c["items"]]
 
-    budget = pages_per_cycle or 10 ** 6
-    done = empty = 0
+    t_end = time.time() + 110                       # never let this store hold up the 3-minute cycle
+    order = sorted(DW_CATEGORIES, key=lambda c: store["cats"].get(c, {}).get("read_at", ""))
+    refreshed = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        ctx = browser.new_context(user_agent=UA, locale="ar-SA")
-        page_ = ctx.new_page()
-        stop = False
-        t_end = time.time() + 110          # never let this store hold up the 3-minute cycle
-        while done < budget and not stop and time.time() < t_end:
-            for cat in DW_CATEGORIES:
-                if done >= budget or time.time() > t_end:
-                    break
-                pg = int(store["next"].get(cat, 1))
-                done += 1
-                items = []
-                try:
-                    page_.goto(f"{DW_BASE}{cat}?page={pg}", wait_until="domcontentloaded", timeout=30000)
+        ctx = browser.new_context(user_agent=UA, locale="ar-SA", viewport={"width": 1280, "height": 900})
+        for cat in order:
+            if time.time() > t_end - 20:
+                break
+            seen: dict[str, dict] = {}
+
+            def on_resp(r, seen=seen):
+                if "api.salla.dev/store/v1/products" in r.url and r.request.method == "GET":
                     try:
-                        page_.wait_for_selector("#salla-product-schema-script", state="attached", timeout=12000)
-                        page_.wait_for_timeout(500)
+                        for d in (r.json().get("data") or []):
+                            it = dw_item(d)
+                            if it["price"] and it["url"]:
+                                seen[it["url"]] = it
                     except Exception:
                         pass
-                    items = [i for i in parse_salla(page_.content()) if i["price"]]
-                except Exception as e:  # one bad page should not stop the cycle
-                    log(f"dw: {cat[-11:]} p{pg} failed: {str(e)[:80]}")
-                    continue
-                key = f"{cat}:{pg}"
-                if items:
-                    store["pages"][key] = {"read_at": NOW.isoformat(timespec="seconds"), "items": items}
-                    store["next"][cat] = pg + 1
-                else:                       # past the last page: drop stale later pages, start the category again
-                    empty += 1
-                    for k in [k for k in store["pages"] if k.startswith(cat + ":") and int(k.split(":")[1]) >= pg]:
-                        del store["pages"][k]
-                    store["next"][cat] = 1
-                time.sleep(1.0)
-            if not pages_per_cycle:
-                stop = all(int(store["next"].get(c, 1)) == 1 for c in DW_CATEGORIES)
+
+            page_ = ctx.new_page()
+            page_.on("response", on_resp)
+            try:
+                page_.goto(f"{DW_BASE}{cat}", wait_until="domcontentloaded", timeout=30000)
+                page_.wait_for_timeout(2500)
+                last, still = -1, 0
+                for _ in range(80):
+                    if time.time() > t_end:
+                        break
+                    n = len(seen)
+                    still = still + 1 if n == last else 0
+                    if still >= 3:
+                        break
+                    last = n
+                    page_.mouse.wheel(0, 5000)
+                    page_.wait_for_timeout(1100)
+                complete = still >= 3
+            except Exception as e:
+                log(f"dw: {cat[-11:]} failed: {str(e)[:80]}")
+                complete = False
+            page_.close()
+            if seen and (complete or len(seen) >= len(store["cats"].get(cat, {}).get("items", []))):
+                store["cats"][cat] = {"read_at": NOW.isoformat(timespec="seconds"), "items": list(seen.values()),
+                                      "complete": complete}
+                refreshed.append(f"{cat.rsplit('/', 1)[-1]}:{len(seen)}")
         browser.close()
     items = {}
-    for pgd in store["pages"].values():
-        for i in pgd["items"]:
+    for c in store["cats"].values():
+        for i in c["items"]:
             items[i["url"]] = i
-    log(f"dw: opened {done} pages ({empty} past the end), catalogue {len(items)} products from {len(store['pages'])} pages")
+    oldest = min((c["read_at"] for c in store["cats"].values()), default="")
+    log(f"dw: refreshed {len(refreshed)} categories ({', '.join(refreshed)}), catalogue {len(items)} products from "
+        f"{len(store['cats'])}/{len(DW_CATEGORIES)} categories, oldest read {oldest[11:16]}")
     saved.write_text(json.dumps(store, ensure_ascii=False, separators=(",", ":")))
     return list(items.values())
 
