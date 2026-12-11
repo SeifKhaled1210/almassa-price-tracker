@@ -172,14 +172,28 @@ def massa_price(p: dict) -> tuple[float | None, float | None]:
     return current, before
 
 
-def load_massa() -> list[dict]:
+def load_massa(prev_latest: dict | None = None) -> list[dict] | None:
     if OFFLINE:
         feed = json.loads((FIX / "massa_feed.json").read_text())
     else:
-        r = Client("massa").get(MASSA_FEED)
-        if r is None:
-            raise SystemExit("Could not read the Al Massa product feed")
-        feed = r.json()
+        c = Client("massa")
+        feed = None
+        for attempt in range(5):
+            r = c.get(f"{MASSA_FEED}&_v={int(time.time())}", headers={"Accept": "application/json,*/*",
+                                                                     "Referer": "https://almassamall.com/"})
+            if r is not None:
+                try:
+                    feed = r.json()
+                    break
+                except ValueError:
+                    pass
+            time.sleep(10 * (attempt + 1))
+        if feed is None:
+            log(f"Al Massa feed could not be read (http {c.statuses}) - keeping the last good Al Massa prices")
+            if prev_latest and prev_latest.get("products"):
+                return [{k: v for k, v in r.items() if k not in ("comp", "cheapest", "gap", "status", "change")}
+                        for r in prev_latest["products"]]
+            raise SystemExit("Could not read the Al Massa product feed and there is no earlier copy")
     out = []
     for p in feed["products"]:
         cur, before = massa_price(p)
@@ -414,7 +428,7 @@ def main() -> None:
     cache = json.loads(CACHE.read_text()) if CACHE.exists() and not OFFLINE else {}
     prev_latest = json.loads((DATA / "latest.json").read_text()) if (DATA / "latest.json").exists() else None
 
-    massa = load_massa()
+    massa = load_massa(prev_latest)
     models = [p["sku"] for p in massa if p["price"] and is_model(p["sku"])]
     if args.limit:
         models = models[: args.limit]
