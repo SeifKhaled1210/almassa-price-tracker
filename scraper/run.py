@@ -390,6 +390,11 @@ def load_dw(pages_per_cycle: int = 0) -> list[dict]:
             if r is None:
                 continue
             items = [i for i in parse_salla(r.text) if i["price"]]
+            if not items and not store.get("_diag"):
+                t = re.search(r"<title>(.*?)</title>", r.text, re.S)
+                log(f"dw diag: {cat[-12:]} p{page} len={len(r.text)} title={(t.group(1).strip() if t else '')[:60]!r} "
+                    f"schema={'salla-product-schema-script' in r.text} cards={r.text.count('s-product-card')}")
+                store["_diag"] = True
             key = f"{cat}:{page}"
             if items:
                 store["pages"][key] = {"read_at": NOW.isoformat(timespec="seconds"), "items": items}
@@ -404,6 +409,7 @@ def load_dw(pages_per_cycle: int = 0) -> list[dict]:
     for pg in store["pages"].values():
         for i in pg["items"]:
             items[i["url"]] = i
+    store.pop("_diag", None)
     log(f"dw: read {done} pages, catalogue {len(items)} products from {len(store['pages'])} pages (http {c.statuses})")
     saved.write_text(json.dumps(store, ensure_ascii=False, separators=(",", ":")))
     return list(items.values())
