@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>متتبع أسعار الماسة مول مقابل المنافسين</title>
+<link rel="icon" href="logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -14,6 +15,8 @@ header{background:var(--navy);color:#fff;padding:18px 28px;display:flex;align-it
 header h1{margin:0;font-size:22px;font-weight:800}
 header .sub{opacity:.85;font-size:13px}
 .brand{font-weight:800;font-size:20px;color:var(--yel)}
+.hd{display:flex;align-items:center;gap:16px}
+.logo{width:68px;height:80px;object-fit:contain;background:#fff;border-radius:12px;padding:6px}
 main{padding:20px 28px;max-width:1600px;margin:0 auto}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
 .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;cursor:pointer}
@@ -65,10 +68,10 @@ tr:hover td{background:#F8FAFF}
 <body>
 <header>
   <div>
-    <div class="brand">الماسة مول</div>
+    <div class="hd"><img src="logo.png" alt="الماسة مول" class="logo"><div><div class="brand">الماسة مول</div>
     <h1>متتبع الأسعار مقابل المنيع وتمكين وعالم الأجهزة</h1>
     <div class="sub" id="upd">جاري التحميل…</div>
-  </div>
+  </div></div></div>
   <div class="sub" style="text-align:left">يتحدث تلقائياً كل يوم<br>الأسعار شاملة الضريبة كما تظهر في كل موقع</div>
 </header>
 <main>
@@ -80,7 +83,7 @@ tr:hover td{background:#F8FAFF}
 
   <div id="v-list">
     <div class="bar">
-      <input type="search" id="q" placeholder="ابحث بالاسم أو رقم الصنف أو الماركة…">
+      <input type="search" id="q" placeholder="ابحث بالاسم أو الباركود أو الماركة…">
       <select id="cat"><option value="">كل الأقسام</option></select>
       <select id="sub"><option value="">كل الأقسام الفرعية</option></select>
       <select id="brand"><option value="">كل الماركات</option></select>
@@ -99,7 +102,7 @@ tr:hover td{background:#F8FAFF}
     <div class="wrap">
       <table>
         <thead><tr>
-          <th data-k="sku">رقم الصنف / الموديل</th>
+          <th data-k="sku">باركود</th>
           <th data-k="name">اسم المنتج</th>
           <th data-k="category">القسم</th>
           <th data-k="sub_category">القسم الفرعي</th>
@@ -128,7 +131,7 @@ tr:hover td{background:#F8FAFF}
 
   <p class="note">
     المصدر: منتجات الماسة من ملف المنتجات المنشور في almassamall.com، وأسعار المنافسين من مواقعهم الرسمية (تمكين: كامل الكتالوج، المنيع وعالم الأجهزة: البحث برقم الموديل).
-    المطابقة برقم الموديل فقط؛ <span class="tag">تقريبي</span> = نفس الموديل مع اختلاف لاحقة بسيطة (لون أو إصدار).
+    المطابقة بالباركود (رقم الموديل) فقط؛ <span class="tag">تقريبي</span> = نفس الموديل مع اختلاف لاحقة بسيطة (لون أو إصدار).
     السعر الأخضر هو الأقل بين المتاجر. السعر الرمادي المشطوب هو السعر قبل الخصم. ▲▼ تغيّر سعر الماسة منذ التحديث السابق.
     أسعار تمكين حسب مدينة جدة. الرابط في كل سعر يفتح صفحة المنتج في ذلك المتجر.
   </p>
@@ -204,7 +207,7 @@ function cats(){
     <td><div class="meter"><i style="width:${c.ch/tot*100}%;background:var(--grn)"></i><i style="width:${c.eq/tot*100}%;background:var(--yel)"></i><i style="width:${c.pr/tot*100}%;background:var(--red)"></i></div></td></tr>`}).join("");
 }
 function csv(){
-  const head=["رقم الصنف","اسم المنتج","القسم","القسم الفرعي","الماركة","سعر الماسة","قبل الخصم","المنيع","تمكين","عالم الأجهزة","أرخص منافس","الفرق %","الحالة","رابط الماسة"];
+  const head=["باركود","اسم المنتج","القسم","القسم الفرعي","الماركة","سعر الماسة","قبل الخصم","المنيع","تمكين","عالم الأجهزة","أرخص منافس","الفرق %","الحالة","رابط الماسة"];
   const lines=[head,...VIEW.map(p=>[p.sku,p.name,p.category,p.sub_category,p.brand,p.price,p.before,
     p.comp.almanea?.price,p.comp.tamkeen?.price,p.comp.wde?.price,p.cheapest,p.gap,ST[p.status],p.url])]
     .map(r=>r.map(v=>{v=v??"";v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(","));
