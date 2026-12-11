@@ -387,7 +387,6 @@ def load_dw(pages_per_cycle: int = 0) -> list[dict]:
         browser = pw.chromium.launch()
         ctx = browser.new_context(user_agent=UA, locale="ar-SA")
         page_ = ctx.new_page()
-        page_.route("**/*.{png,jpg,jpeg,webp,gif,svg,woff,woff2,mp4}", lambda route: route.abort())
         stop = False
         t_end = time.time() + 110          # never let this store hold up the 3-minute cycle
         while done < budget and not stop and time.time() < t_end:
@@ -515,8 +514,8 @@ def cycle(args) -> dict:
     with ThreadPoolExecutor(max_workers=3) as ex:
         f_t = ex.submit(load_tamkeen, args.tamkeen_pages)
         f_a = ex.submit(search_store, "almanea", models, cache, args.discover)
-        f_w = ex.submit(load_dw, args.dw_pages)
-        tamkeen, almanea, dw_items = f_t.result(), f_a.result(), f_w.result()
+        dw_items = load_dw(args.dw_pages)      # headless browser: kept on the main thread
+        tamkeen, almanea = f_t.result(), f_a.result()
 
     # Keep yesterday's competitor match when a store could not be reached today (marked stale)
     prev_rows = {r["sku"]: r for r in (prev_latest or {}).get("products", [])}
