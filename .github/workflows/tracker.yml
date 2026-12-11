@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "*/20 * * * *"
   workflow_dispatch:
+    inputs:
+      probe:
+        description: "Run the devicesworld.sa browser check only"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -36,7 +41,12 @@ jobs:
             echo "no live branch yet - starting from the repository copy"
           fi
 
+      - name: devicesworld.sa browser check
+        if: inputs.probe
+        run: python scraper/dw_probe.py
+
       - name: Track prices every 3 minutes
+        if: ${{ !inputs.probe }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
