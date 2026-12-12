@@ -433,7 +433,13 @@ def load_dw(pages_per_cycle: int = 0) -> list[dict]:
                         break
                     last = n
                     page_.mouse.wheel(0, 5000)
-                    page_.wait_for_timeout(1100)
+                    more = page_.locator("salla-infinite-scroll button, .s-infinite-scroll-btn, button:has-text('المزيد')")
+                    if more.count():
+                        try:
+                            more.first.click(timeout=2000)
+                        except Exception:
+                            pass
+                    page_.wait_for_timeout(1200)
                 complete = still >= 3
             except Exception as e:
                 log(f"dw: {cat[-11:]} failed: {str(e)[:80]}")
