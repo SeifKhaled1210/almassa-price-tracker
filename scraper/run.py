@@ -470,7 +470,10 @@ def best_hit(sku: str, hits: list[dict], by_text: bool = False) -> dict | None:
             continue
         kind = model_match(sku, h.get("model", ""))
         if not kind and by_text and len(target) >= 6 and target in norm(h.get("text", "")):
-            kind = "exact"
+            # the model must appear as a whole code in the text, not inside a longer code
+            tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/.]*", h.get("text", ""))
+            if any(norm(t) == target for t in tokens):
+                kind = "exact"
         if kind:
             found.append((kind, h))
     if not found:
